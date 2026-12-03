@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase/client";
+import { isDeleteEmailConfirmed } from "@/lib/admin-users";
 import { CreateAccountForm } from "@/app/admin/_components/create-account-form";
 import {
   Dialog,
@@ -519,7 +520,13 @@ export function AdminDashboardClient() {
                             </p>
                           </div>
                         </div>
-                        <p className="truncate font-medium flex items-center">{user.email}</p>
+                        <p className="truncate font-medium flex items-center">
+                          {user.email || (
+                            <span className="text-slate-400 italic font-normal">
+                              Email unavailable
+                            </span>
+                          )}
+                        </p>
                         <div className="flex items-center">
                           <span
                             className={`inline-flex h-fit items-center justify-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${getRoleBadgeClass(
@@ -602,7 +609,15 @@ export function AdminDashboardClient() {
         </section>
 
         {/* Delete Confirmation Dialog */}
-        <Dialog open={!!userToDelete} onOpenChange={(open) => !open && setUserToDelete(null)}>
+        <Dialog
+          open={!!userToDelete}
+          onOpenChange={(open) => {
+            if (!open && !isDeleting) {
+              setUserToDelete(null);
+              setDeleteConfirmEmail("");
+            }
+          }}
+        >
           <DialogContent className="max-w-md bg-white border border-slate-200">
             <DialogHeader>
               <DialogTitle className="text-lg font-bold text-slate-900">Delete User Account</DialogTitle>
@@ -621,7 +636,9 @@ export function AdminDashboardClient() {
                   </div>
                   <div className="flex justify-between text-xs text-slate-500">
                     <span>Email</span>
-                    <span className="font-semibold text-slate-900">{userToDelete.email}</span>
+                    <span className="font-semibold text-slate-900">
+                      {userToDelete.email || "Email unavailable"}
+                    </span>
                   </div>
                   <div className="flex justify-between text-xs text-slate-500">
                     <span>Role</span>
@@ -642,17 +659,23 @@ export function AdminDashboardClient() {
                 {/* Email Input Confirmation */}
                 <div className="space-y-2">
                   <label className="text-xs font-semibold text-slate-700" htmlFor="delete-confirm-email">
-                    Type the user's email to confirm:
+                    Type the user&apos;s email to confirm:
                   </label>
                   <input
                     id="delete-confirm-email"
                     type="text"
+                    autoComplete="off"
                     value={deleteConfirmEmail}
                     onChange={(e) => setDeleteConfirmEmail(e.target.value)}
-                    placeholder={userToDelete.email}
-                    disabled={isDeleting}
-                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-700 focus:border-red-500 focus:outline-none focus:ring-2 focus:ring-red-500/20"
+                    placeholder={userToDelete.email || "Email unavailable"}
+                    disabled={isDeleting || !userToDelete.email}
+                    className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-700 focus:border-red-500 focus:outline-none focus:ring-2 focus:ring-red-500/20 disabled:bg-slate-50 disabled:text-slate-400"
                   />
+                  {!userToDelete.email && (
+                    <p className="text-xs text-amber-700">
+                      Cannot confirm deletion because this user&apos;s email could not be loaded.
+                    </p>
+                  )}
                 </div>
               </div>
             )}
@@ -660,7 +683,10 @@ export function AdminDashboardClient() {
             <DialogFooter className="mt-4 gap-2 flex flex-col sm:flex-row sm:justify-end">
               <button
                 type="button"
-                onClick={() => setUserToDelete(null)}
+                onClick={() => {
+                  setUserToDelete(null);
+                  setDeleteConfirmEmail("");
+                }}
                 disabled={isDeleting}
                 className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
               >
@@ -668,7 +694,11 @@ export function AdminDashboardClient() {
               </button>
               <button
                 type="button"
-                disabled={isDeleting || !userToDelete || deleteConfirmEmail !== userToDelete.email}
+                disabled={
+                  isDeleting ||
+                  !userToDelete ||
+                  !isDeleteEmailConfirmed(deleteConfirmEmail, userToDelete.email)
+                }
                 onClick={async () => {
                   if (!userToDelete) return;
                   setIsDeleting(true);

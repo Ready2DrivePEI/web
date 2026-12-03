@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@/database.types";
+import { resolveAdminUserIdentity, type AuthUserSummary } from "@/lib/admin-users";
 
 type ActiveProfile = Pick<
   Database["public"]["Tables"]["profiles"]["Row"],
@@ -33,15 +34,12 @@ function getBearerToken(authorizationHeader: string | null): string | null {
   return token.trim();
 }
 
-function getDisplayName(email: string, fullName?: string | null): string {
-  if (fullName && fullName.trim()) return fullName.trim();
-  return email.split("@")[0] ?? email;
-}
-
-async function listAllAuthUsers(adminSupabase: ReturnType<typeof createClient<Database>>) {
+async function listAllAuthUsers(
+  adminSupabase: ReturnType<typeof createClient<Database>>,
+): Promise<Map<string, AuthUserSummary>> {
   const perPage = 200;
-  const maxPages = 20;
-  const usersById = new Map<string, string>();
+  const maxPages = 100;
+  const usersById = new Map<string, AuthUserSummary>();
 
   for (let page = 1; page <= maxPages; page += 1) {
     const { data, error } = await adminSupabase.auth.admin.listUsers({ page, perPage });
@@ -54,7 +52,10 @@ async function listAllAuthUsers(adminSupabase: ReturnType<typeof createClient<Da
 
     for (const user of users) {
       const metadata = user.user_metadata as { full_name?: string } | null;
-      usersById.set(user.id, metadata?.full_name ?? "");
+      usersById.set(user.id, {
+        email: user.email ?? "",
+        fullName: metadata?.full_name ?? "",
+      });
     }
 
     if (users.length < perPage) break;
@@ -131,11 +132,12 @@ export async function GET(request: Request) {
   nextThirtyDaysEnd.setDate(nextThirtyDaysEnd.getDate() + 30);
   nextThirtyDaysEnd.setHours(23, 59, 59, 999);
 
-  let usersById = new Map<string, string>();
+  let usersById = new Map<string, AuthUserSummary>();
   try {
     usersById = await listAllAuthUsers(adminSupabase);
-  } catch {
-    usersById = new Map<string, string>();
+  } catch (err) {
+    console.error("[admin/dashboard/overview] Failed to list Supabase Auth users:", err);
+    usersById = new Map<string, AuthUserSummary>();
   }
 
   const stats = {
@@ -149,12 +151,16 @@ export async function GET(request: Request) {
   };
 
   const users = activeProfiles.map((item) => {
-    const fullName = item.user_id ? usersById.get(item.user_id) : "";
+    const authUser = item.user_id ? usersById.get(item.user_id) : undefined;
+    const { displayName, email } = resolveAdminUserIdentity({
+      profileFullName: item.full_name,
+      authUser,
+    });
 
     return {
       userId: item.user_id ?? "",
-      displayName: getDisplayName(item.full_name || "", fullName),
-      email: item.full_name || "",
+      displayName,
+      email,
       role: item.role,
       status: item.status,
       accessStart: item.created_at,
