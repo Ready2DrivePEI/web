@@ -11,6 +11,7 @@ import {
   Search,
   SearchX,
   Trash2,
+  RotateCcw,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase/client";
@@ -152,6 +153,38 @@ function getAccessMeta(accessEnd: string | null): { label: string; toneClass: st
   };
 }
 
+async function patchStudentStatus(
+  userId: string,
+  status: "paused" | "active",
+): Promise<string | null> {
+  if (!supabase) {
+    return "Supabase client is not configured.";
+  }
+
+  const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+  const accessToken = sessionData.session?.access_token;
+
+  if (sessionError || !accessToken) {
+    return "Your admin session expired. Please sign in again.";
+  }
+
+  const response = await fetch("/api/admin/students", {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: JSON.stringify({ userId, status }),
+  });
+
+  const payload = (await response.json().catch(() => null)) as { error?: string } | null;
+  if (!response.ok) {
+    return payload?.error ?? "Could not update student account status.";
+  }
+
+  return null;
+}
+
 export function AdminDashboardClient() {
   const router = useRouter();
   const [stats, setStats] = useState<DashboardStats>(EMPTY_STATS);
@@ -162,29 +195,34 @@ export function AdminDashboardClient() {
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [latency, setLatency] = useState<number | null>(null);
 
+  const [viewTab, setViewTab] = useState<"active" | "paused">("active");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedRole, setSelectedRole] = useState("all");
   const [selectedStatus, setSelectedStatus] = useState("all");
   const [userToDelete, setUserToDelete] = useState<DashboardUser | null>(null);
   const [deleteConfirmEmail, setDeleteConfirmEmail] = useState("");
+  const [deleteError, setDeleteError] = useState("");
   const [isDeleting, setIsDeleting] = useState(false);
+  const [reactivatingUserId, setReactivatingUserId] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState("");
 
-  const filteredUsers = users.filter((u) => {
+  const activeTabUsers = users.filter((u) => u.status.toLowerCase() !== "paused");
+  const pausedTabUsers = users.filter((u) => u.status.toLowerCase() === "paused");
+  const tabUsers = viewTab === "paused" ? pausedTabUsers : activeTabUsers;
+
+  const filteredUsers = tabUsers.filter((u) => {
     const matchesSearch =
       u.displayName.toLowerCase().includes(searchQuery.toLowerCase()) ||
       u.email.toLowerCase().includes(searchQuery.toLowerCase());
     const matchesRole = selectedRole === "all" || u.role === selectedRole;
-    
+
     const isChronologicallyExpired = u.accessEnd ? new Date(u.accessEnd) < new Date() : false;
     let matchesStatus = true;
-    if (selectedStatus !== "all") {
+    if (viewTab === "active" && selectedStatus !== "all") {
       if (selectedStatus === "active") {
-        matchesStatus = u.status === "active" && !isChronologicallyExpired;
+        matchesStatus = u.status.toLowerCase() === "active" && !isChronologicallyExpired;
       } else if (selectedStatus === "expired") {
-        matchesStatus = u.status === "expired" || isChronologicallyExpired;
-      } else {
-        matchesStatus = u.status === selectedStatus;
+        matchesStatus = u.status.toLowerCase() === "expired" || isChronologicallyExpired;
       }
     }
     return matchesSearch && matchesRole && matchesStatus;
@@ -287,7 +325,30 @@ export function AdminDashboardClient() {
     router.push("/login");
   };
 
-  const totalActiveAccounts = stats.activeStudents + stats.activeAdmins;
+  const handleReactivateStudent = async (user: DashboardUser) => {
+    if (!user.userId || reactivatingUserId) return;
+    setReactivatingUserId(user.userId);
+    setErrorMessage("");
+    setSuccessMessage("");
+
+    try {
+      const err = await patchStudentStatus(user.userId, "active");
+      if (err) {
+        setErrorMessage(err);
+        return;
+      }
+
+      setUsers((prev) =>
+        prev.map((u) => (u.userId === user.userId ? { ...u, status: "active" } : u)),
+      );
+      setSuccessMessage(`Reactivated ${user.email || user.displayName} and restored login access.`);
+      void loadOverview("refresh");
+    } catch {
+      setErrorMessage("Network error while reactivating student account. Please try again.");
+    } finally {
+      setReactivatingUserId(null);
+    }
+  };
 
   return (
     <>
@@ -386,7 +447,7 @@ export function AdminDashboardClient() {
             </p>
           </div>
 
-          <CreateAccountForm />
+          <CreateAccountForm onAccountCreated={() => void loadOverview("refresh")} />
         </section>
 
         {/* Stats Cards (Horizontal Row, Below the Top Split) */}
@@ -424,8 +485,66 @@ export function AdminDashboardClient() {
                 Current users
               </p>
               <h2 className="mt-2 text-2xl font-semibold text-slate-900">
-                Active students and admins
+                {viewTab === "paused" ? "Paused students" : "Active students and admins"}
               </h2>
+            </div>
+
+            {/* Active / Paused Segmented Tabs */}
+            <div
+              role="tablist"
+              aria-label="User status view"
+              className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={viewTab === "active"}
+                onClick={() => {
+                  setViewTab("active");
+                  setSelectedStatus("all");
+                }}
+                className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all ${
+                  viewTab === "active"
+                    ? "bg-white text-slate-900 shadow-xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <span>Active</span>
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                    viewTab === "active"
+                      ? "bg-blue-50 text-[#2563eb]"
+                      : "bg-slate-200/70 text-slate-600"
+                  }`}
+                >
+                  {activeTabUsers.length}
+                </span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={viewTab === "paused"}
+                onClick={() => {
+                  setViewTab("paused");
+                  setSelectedStatus("all");
+                }}
+                className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all ${
+                  viewTab === "paused"
+                    ? "bg-white text-slate-900 shadow-xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <span>Paused</span>
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                    viewTab === "paused"
+                      ? "bg-amber-50 text-amber-700"
+                      : "bg-slate-200/70 text-slate-600"
+                  }`}
+                >
+                  {pausedTabUsers.length}
+                </span>
+              </button>
             </div>
           </div>
 
@@ -444,26 +563,29 @@ export function AdminDashboardClient() {
                   <Search size={16} />
                 </span>
               </div>
-              <select
-                value={selectedRole}
-                onChange={(e) => setSelectedRole(e.target.value)}
-                className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-[#4285F4] focus:outline-none"
-              >
-                <option value="all">All Roles</option>
-                <option value="student">student</option>
-                <option value="admin">admin</option>
-              </select>
-              <select
-                value={selectedStatus}
-                onChange={(e) => setSelectedStatus(e.target.value)}
-                className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-[#4285F4] focus:outline-none"
-              >
-                <option value="all">All Statuses</option>
-                <option value="active">active</option>
-                <option value="paused">paused</option>
-                <option value="expired">expired</option>
-              </select>
-              {(searchQuery || selectedRole !== "all" || selectedStatus !== "all") && (
+              {viewTab === "active" && (
+                <>
+                  <select
+                    value={selectedRole}
+                    onChange={(e) => setSelectedRole(e.target.value)}
+                    className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-[#4285F4] focus:outline-none"
+                  >
+                    <option value="all">All Roles</option>
+                    <option value="student">student</option>
+                    <option value="admin">admin</option>
+                  </select>
+                  <select
+                    value={selectedStatus}
+                    onChange={(e) => setSelectedStatus(e.target.value)}
+                    className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 focus:border-[#4285F4] focus:outline-none"
+                  >
+                    <option value="all">All Statuses</option>
+                    <option value="active">active</option>
+                    <option value="expired">expired</option>
+                  </select>
+                </>
+              )}
+              {(searchQuery || (viewTab === "active" && (selectedRole !== "all" || selectedStatus !== "all"))) && (
                 <button
                   type="button"
                   onClick={() => {
@@ -478,14 +600,15 @@ export function AdminDashboardClient() {
               )}
             </div>
             <div className="text-xs font-semibold text-slate-500 whitespace-nowrap">
-              Showing {filteredUsers.length} of {users.length} users
+              Showing {filteredUsers.length} of {tabUsers.length}{" "}
+              {viewTab === "paused" ? "paused students" : "users"}
             </div>
           </div>
 
           <div className="mt-4 overflow-hidden rounded-2xl border border-slate-200 bg-white">
             <div className="overflow-x-auto custom-scrollbar">
               <div className="min-w-[850px] divide-y divide-slate-100">
-                <div className="grid grid-cols-[1.2fr_1.4fr_0.8fr_0.8fr_1.2fr_0.4fr] gap-3 bg-slate-50 px-4 py-3 text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">
+                <div className="grid grid-cols-[1.2fr_1.4fr_0.8fr_0.8fr_1.2fr_0.75fr] gap-3 bg-slate-50 px-4 py-3 text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">
                   <span className="sticky left-0 bg-slate-50 z-10">User</span>
                   <span>Email</span>
                   <span>Role</span>
@@ -496,10 +619,12 @@ export function AdminDashboardClient() {
                 <div className="divide-y divide-slate-100">
                   {filteredUsers.map((user, index) => {
                     const accessMeta = getAccessMeta(user.accessEnd);
+                    const isPausedRow = user.status.toLowerCase() === "paused";
+                    const isReactivating = reactivatingUserId === user.userId;
                     return (
                       <div
                         key={`${user.userId}-${user.email}`}
-                        className={`grid grid-cols-[1.2fr_1.4fr_0.8fr_0.8fr_1.2fr_0.4fr] gap-3 px-4 py-3 text-sm text-slate-700 transition-colors hover:bg-slate-50/80 group ${
+                        className={`grid grid-cols-[1.2fr_1.4fr_0.8fr_0.8fr_1.2fr_0.75fr] gap-3 px-4 py-3 text-sm text-slate-700 transition-colors hover:bg-slate-50/80 group ${
                           index % 2 === 0 ? "bg-white" : "bg-slate-50/30"
                         }`}
                       >
@@ -552,19 +677,39 @@ export function AdminDashboardClient() {
                             {accessMeta.label}
                           </span>
                         </div>
-                        <div className="flex items-center justify-end pr-2">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setUserToDelete(user);
-                              setDeleteConfirmEmail("");
-                            }}
-                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-red-100 bg-red-50/50 text-red-500 hover:bg-red-100 hover:text-red-700 transition-colors"
-                            aria-label="Delete user"
-                            title="Delete user"
-                          >
-                            <Trash2 size={16} />
-                          </button>
+                        <div className="flex items-center justify-end pr-1">
+                          {user.role !== "student" ? (
+                            <span className="text-[11px] font-medium text-slate-400">
+                              Protected
+                            </span>
+                          ) : isPausedRow ? (
+                            <button
+                              type="button"
+                              disabled={!user.userId || Boolean(reactivatingUserId)}
+                              onClick={() => void handleReactivateStudent(user)}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                              aria-label={`Reactivate ${user.displayName}`}
+                              title="Restore active login access"
+                            >
+                              <RotateCcw size={13} className={isReactivating ? "animate-spin" : ""} />
+                              <span>{isReactivating ? "Reactivating..." : "Reactivate"}</span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={!user.userId}
+                              onClick={() => {
+                                setUserToDelete(user);
+                                setDeleteConfirmEmail("");
+                                setDeleteError("");
+                              }}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-red-100 bg-red-50/50 text-red-500 hover:bg-red-100 hover:text-red-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                              aria-label={`Remove ${user.displayName}`}
+                              title="Remove from list & pause login"
+                            >
+                              <Trash2 size={16} />
+                            </button>
+                          )}
                         </div>
                       </div>
                     );
@@ -573,9 +718,11 @@ export function AdminDashboardClient() {
                     <div className="px-4 py-10 text-center">
                       <SearchX className="mx-auto mb-2 h-8 w-8 text-slate-400" />
                       <p className="text-sm font-semibold text-slate-700">
-                        No users match your filters.
+                        {viewTab === "paused" && !searchQuery
+                          ? "No paused students."
+                          : "No users match your filters."}
                       </p>
-                      {(searchQuery || selectedRole !== "all" || selectedStatus !== "all") && (
+                      {(searchQuery || (viewTab === "active" && (selectedRole !== "all" || selectedStatus !== "all"))) && (
                         <button
                           type="button"
                           onClick={() => {
@@ -595,6 +742,19 @@ export function AdminDashboardClient() {
             </div>
           </div>
 
+          {successMessage ? (
+            <div className="mt-4 flex items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/80 px-4 py-3 text-sm text-emerald-800">
+              <span>{successMessage}</span>
+              <button
+                type="button"
+                onClick={() => setSuccessMessage("")}
+                className="text-xs font-semibold text-emerald-700 hover:underline shrink-0"
+              >
+                Dismiss
+              </button>
+            </div>
+          ) : null}
+
           {errorMessage ? (
             <div className="mt-6 rounded-2xl border border-red-100 bg-red-50/70 p-4 text-sm text-red-700">
               {errorMessage}
@@ -603,26 +763,30 @@ export function AdminDashboardClient() {
             <div className="mt-6 rounded-2xl border border-blue-100 bg-blue-50/60 p-4 text-sm text-slate-700">
               {isLoading
                 ? "Loading dashboard data..."
-                : "Dashboard is synced with active profiles in Supabase."}
+                : "Dashboard is synced with profiles in Supabase."}
             </div>
           )}
         </section>
 
-        {/* Delete Confirmation Dialog */}
+        {/* Remove & Pause Confirmation Dialog */}
         <Dialog
           open={!!userToDelete}
           onOpenChange={(open) => {
             if (!open && !isDeleting) {
               setUserToDelete(null);
               setDeleteConfirmEmail("");
+              setDeleteError("");
             }
           }}
         >
           <DialogContent className="max-w-md bg-white border border-slate-200">
             <DialogHeader>
-              <DialogTitle className="text-lg font-bold text-slate-900">Delete User Account</DialogTitle>
+              <DialogTitle className="text-lg font-bold text-slate-900">
+                Remove Student from Dashboard
+              </DialogTitle>
               <DialogDescription className="text-sm text-slate-600">
-                Confirm user deletion details below. This action is permanent and cannot be undone.
+                Confirm removal below. This hides the student from the active list and pauses their
+                login access while keeping their backend records.
               </DialogDescription>
             </DialogHeader>
 
@@ -646,36 +810,42 @@ export function AdminDashboardClient() {
                   </div>
                 </div>
 
-                {/* Warning Details List */}
+                {/* Impact Details List */}
                 <div className="space-y-2 text-xs text-slate-600">
-                  <p className="font-semibold text-red-600">Deleting this user will:</p>
+                  <p className="font-semibold text-amber-700">Removing this student will:</p>
                   <ul className="list-disc pl-4 space-y-1">
-                    <li>Remove their database profile records.</li>
-                    <li>Delete their authentication credentials.</li>
-                    <li>Remove all future login and course access.</li>
+                    <li>Remove this student from the active users table.</li>
+                    <li>Pause their account so they can no longer log in.</li>
+                    <li>Keep their profile, auth account, and course progress in the backend.</li>
                   </ul>
                 </div>
 
                 {/* Email Input Confirmation */}
                 <div className="space-y-2">
                   <label className="text-xs font-semibold text-slate-700" htmlFor="delete-confirm-email">
-                    Type the user&apos;s email to confirm:
+                    Type the student&apos;s email to confirm:
                   </label>
                   <input
                     id="delete-confirm-email"
                     type="text"
                     autoComplete="off"
                     value={deleteConfirmEmail}
-                    onChange={(e) => setDeleteConfirmEmail(e.target.value)}
+                    onChange={(e) => {
+                      setDeleteConfirmEmail(e.target.value);
+                      if (deleteError) setDeleteError("");
+                    }}
                     placeholder={userToDelete.email || "Email unavailable"}
                     disabled={isDeleting || !userToDelete.email}
                     className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-700 focus:border-red-500 focus:outline-none focus:ring-2 focus:ring-red-500/20 disabled:bg-slate-50 disabled:text-slate-400"
                   />
                   {!userToDelete.email && (
                     <p className="text-xs text-amber-700">
-                      Cannot confirm deletion because this user&apos;s email could not be loaded.
+                      Cannot confirm removal because this student&apos;s email could not be loaded.
                     </p>
                   )}
+                  {deleteError ? (
+                    <p className="text-xs font-medium text-red-600">{deleteError}</p>
+                  ) : null}
                 </div>
               </div>
             )}
@@ -686,6 +856,7 @@ export function AdminDashboardClient() {
                 onClick={() => {
                   setUserToDelete(null);
                   setDeleteConfirmEmail("");
+                  setDeleteError("");
                 }}
                 disabled={isDeleting}
                 className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
@@ -697,28 +868,44 @@ export function AdminDashboardClient() {
                 disabled={
                   isDeleting ||
                   !userToDelete ||
+                  !userToDelete.userId ||
                   !isDeleteEmailConfirmed(deleteConfirmEmail, userToDelete.email)
                 }
                 onClick={async () => {
-                  if (!userToDelete) return;
+                  if (!userToDelete || !userToDelete.userId) return;
+
                   setIsDeleting(true);
-                  
-                  // Simulate deletion API call
-                  await new Promise((resolve) => setTimeout(resolve, 800));
-                  
-                  // Client-side local list filtering (simulates removal)
-                  setUsers((prev) => prev.filter((u) => u.userId !== userToDelete.userId));
-                  
-                  // Set success banner message
-                  setSuccessMessage(`Account for ${userToDelete.email} successfully deleted (Simulated).`);
-                  
-                  // Reset state
-                  setIsDeleting(false);
-                  setUserToDelete(null);
+                  setDeleteError("");
+                  setSuccessMessage("");
+
+                  try {
+                    const err = await patchStudentStatus(userToDelete.userId, "paused");
+                    if (err) {
+                      setDeleteError(err);
+                      return;
+                    }
+
+                    const removedEmail = userToDelete.email;
+                    setUsers((prev) =>
+                      prev.map((u) =>
+                        u.userId === userToDelete.userId ? { ...u, status: "paused" } : u,
+                      ),
+                    );
+                    setSuccessMessage(
+                      `Removed ${removedEmail} from the active list and paused their login access.`,
+                    );
+                    setUserToDelete(null);
+                    setDeleteConfirmEmail("");
+                    void loadOverview("refresh");
+                  } catch {
+                    setDeleteError("Network error while pausing student account. Please try again.");
+                  } finally {
+                    setIsDeleting(false);
+                  }
                 }}
                 className="rounded-xl bg-red-600 px-4 py-2 text-sm font-semibold text-white shadow-md shadow-red-200 hover:bg-red-700 disabled:opacity-50 disabled:shadow-none transition-colors"
               >
-                {isDeleting ? "Deleting..." : "Delete Account"}
+                {isDeleting ? "Removing..." : "Remove & Pause"}
               </button>
             </DialogFooter>
           </DialogContent>

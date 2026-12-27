@@ -55,3 +55,34 @@ export function isDeleteEmailConfirmed(inputEmail: string, targetEmail: string):
 
   return inputEmail.trim().toLowerCase() === normalizedTarget;
 }
+
+export type AccountAccessCheckInput = {
+  status?: string | null;
+  expiresAt?: string | null;
+};
+
+/**
+ * Return a user-facing denial reason if the account is paused/inactive or expired, else null.
+ */
+export function getAccountAccessBlockReason(
+  account: AccountAccessCheckInput | null | undefined,
+  now: Date = new Date(),
+): string | null {
+  if (!account) {
+    return "Account profile not found. Contact admin.";
+  }
+
+  const normalizedStatus = (account.status ?? "").trim().toLowerCase();
+  if (normalizedStatus !== "active") {
+    return "Your account is paused or inactive. Contact admin.";
+  }
+
+  if (account.expiresAt) {
+    const expiresDate = new Date(account.expiresAt);
+    if (!Number.isNaN(expiresDate.getTime()) && expiresDate < now) {
+      return "Your access has expired. Contact admin.";
+    }
+  }
+
+  return null;
+}

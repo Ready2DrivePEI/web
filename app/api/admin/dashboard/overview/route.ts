@@ -3,7 +3,7 @@ import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@/database.types";
 import { resolveAdminUserIdentity, type AuthUserSummary } from "@/lib/admin-users";
 
-type ActiveProfile = Pick<
+type ProfileRow = Pick<
   Database["public"]["Tables"]["profiles"]["Row"],
   "user_id" | "full_name" | "role" | "status" | "created_at" | "expires_at"
 >;
@@ -110,21 +110,21 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Admin access required." }, { status: 403 });
   }
 
-  const { data: activeProfilesData, error: activeProfilesError } = await adminSupabase
+  const { data: profilesData, error: profilesError } = await adminSupabase
     .from("profiles")
     .select("user_id, full_name, role, status, created_at, expires_at")
-    .eq("status", "active")
     .in("role", ["student", "admin"])
     .order("created_at", { ascending: false });
 
-  if (activeProfilesError) {
+  if (profilesError) {
     return NextResponse.json(
-      { error: activeProfilesError.message || "Failed to load active profiles." },
+      { error: profilesError.message || "Failed to load profiles." },
       { status: 500 },
     );
   }
 
-  const activeProfiles = (activeProfilesData ?? []) as ActiveProfile[];
+  const profiles = (profilesData ?? []) as ProfileRow[];
+  const activeProfiles = profiles.filter((item) => item.status.toLowerCase() === "active");
 
   const todayStart = new Date();
   todayStart.setHours(0, 0, 0, 0);
@@ -150,7 +150,7 @@ export async function GET(request: Request) {
     }).length,
   };
 
-  const users = activeProfiles.map((item) => {
+  const users = profiles.map((item) => {
     const authUser = item.user_id ? usersById.get(item.user_id) : undefined;
     const { displayName, email } = resolveAdminUserIdentity({
       profileFullName: item.full_name,

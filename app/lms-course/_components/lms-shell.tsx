@@ -28,6 +28,7 @@ import { ContinueCoursePrompt } from "@/app/lms-course/_components/continue-cour
 import { StudentAccountMenu } from "@/app/lms-course/_components/student-account-menu"
 import { CourseCompletionModal } from "@/app/lms-course/_components/course-completion-modal"
 import { supabase } from "@/lib/supabase/client"
+import { getAccountAccessBlockReason } from "@/lib/admin-users"
 import { DevCompletionTest } from "@/app/lms-course/_components/dev-completion-test"
 
 const MOBILE_BREAKPOINT = 640
@@ -130,7 +131,7 @@ export function LMSShell({ children }: { children: ReactNode }) {
       return
     }
 
-    // Use Supabase session as the single source of truth
+    // Use Supabase session + profile status as the source of truth
     void (async () => {
       const { data } = await supabase.auth.getSession()
       if (!active) return
@@ -141,6 +142,30 @@ export function LMSShell({ children }: { children: ReactNode }) {
         router.replace("/login")
         return
       }
+
+      const { data: profile, error: profileError } = await supabase
+        .from("profiles")
+        .select("status, expires_at")
+        .eq("user_id", data.session.user.id)
+        .maybeSingle()
+
+      if (!active) return
+
+      if (!profileError) {
+        const blockReason = getAccountAccessBlockReason({
+          status: profile?.status,
+          expiresAt: profile?.expires_at,
+        })
+        if (blockReason) {
+          localStorage.removeItem("r2d-auth")
+          sessionStorage.removeItem("r2d-auth")
+          await supabase.auth.signOut()
+          if (!active) return
+          router.replace("/login")
+          return
+        }
+      }
+
       setAuthChecked(true)
     })()
 

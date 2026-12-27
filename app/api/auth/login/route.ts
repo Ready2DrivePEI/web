@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@/database.types";
+import { getAccountAccessBlockReason } from "@/lib/admin-users";
 
 type LoginPayload = {
   fullName?: string;
@@ -154,6 +155,15 @@ export async function POST(request: Request) {
         { status: 401 },
       );
     }
+  }
+
+  // Reject paused, inactive, or expired profiles before returning session tokens.
+  const accessBlockReason = getAccountAccessBlockReason({
+    status: foundProfile.status,
+    expiresAt: foundProfile.expires_at,
+  });
+  if (accessBlockReason) {
+    return NextResponse.json({ error: accessBlockReason }, { status: 403 });
   }
 
   // Return session tokens + profile info

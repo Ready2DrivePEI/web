@@ -42,7 +42,11 @@ function buildInitialState(): FormState {
   };
 }
 
-export function CreateAccountForm() {
+type CreateAccountFormProps = {
+  onAccountCreated?: () => void;
+};
+
+export function CreateAccountForm({ onAccountCreated }: CreateAccountFormProps = {}) {
   const [form, setForm] = useState<FormState>(() => buildInitialState());
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -126,6 +130,7 @@ export function CreateAccountForm() {
       }
 
       setSuccessMessage(`Account created for ${form.email}. The student can now log in.`);
+      onAccountCreated?.();
       setForm((prev) => {
         const next = buildInitialState();
         return { ...next, role: prev.role, status: prev.status };

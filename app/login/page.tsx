@@ -1,5 +1,6 @@
 "use client";
 import { isSupabaseConfigured, supabase } from "@/lib/supabase/client";
+import { getAccountAccessBlockReason } from "@/lib/admin-users";
 import { useRouter } from "next/navigation";
 
 import { useEffect, useState } from "react";
@@ -81,7 +82,25 @@ export default function LoginPage() {
       return;
     }
 
-    // Set the Supabase session on the client
+    const profile = loginResult.profile;
+
+    const accessBlockReason = getAccountAccessBlockReason({
+      status: profile.status,
+      expiresAt: profile.expires_at,
+    });
+    if (accessBlockReason) {
+      setSubmitError(accessBlockReason);
+      setIsSubmitting(false);
+      return;
+    }
+
+    if (!profile.role) {
+      setSubmitError("Your account is missing a role. Contact admin.");
+      setIsSubmitting(false);
+      return;
+    }
+
+    // Set the Supabase session on the client only after verifying active account status
     const { error: sessionError } = await supabase.auth.setSession({
       access_token: loginResult.access_token,
       refresh_token: loginResult.refresh_token,
@@ -90,26 +109,6 @@ export default function LoginPage() {
     if (sessionError) {
       console.error("Session set error:", sessionError);
       setSubmitError("Signed in, but could not establish local session.");
-      setIsSubmitting(false);
-      return;
-    }
-
-    const profile = loginResult.profile;
-
-    if (profile.status.toLowerCase() !== "active") {
-      setSubmitError("Your account is not active. Contact admin.");
-      setIsSubmitting(false);
-      return;
-    }
-
-    if (profile.expires_at && new Date(profile.expires_at) < new Date()) {
-      setSubmitError("Your access has expired. Contact admin.");
-      setIsSubmitting(false);
-      return;
-    }
-
-    if (!profile.role) {
-      setSubmitError("Your account is missing a role. Contact admin.");
       setIsSubmitting(false);
       return;
     }
@@ -169,8 +168,10 @@ export default function LoginPage() {
           }
 
           if (
-            profile.status.toLowerCase() !== "active" ||
-            (profile.expires_at && new Date(profile.expires_at) < new Date())
+            getAccountAccessBlockReason({
+              status: profile.status,
+              expiresAt: profile.expires_at,
+            }) !== null
           ) {
             localStorage.removeItem("r2d-auth");
             sessionStorage.removeItem("r2d-auth");
