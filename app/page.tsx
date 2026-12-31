@@ -186,6 +186,36 @@ const getTemplateIcon = (label: string) => {
   }
 };
 
+const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL?.trim() || "https://ready2drivepei.com").replace(
+  /\/+$/,
+  "",
+);
+
+const SITE_STRUCTURED_DATA = {
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "@id": `${SITE_URL}/#website`,
+      url: `${SITE_URL}/`,
+      name: "Ready2Drive PEI",
+      alternateName: ["Ready2Drive", "ready2drivepei.com"],
+    },
+    {
+      "@type": "Organization",
+      "@id": `${SITE_URL}/#organization`,
+      name: "Ready2Drive PEI",
+      url: `${SITE_URL}/`,
+      logo: {
+        "@type": "ImageObject",
+        url: `${SITE_URL}/icon-512x512.png`,
+        width: 512,
+        height: 512,
+      },
+    },
+  ],
+};
+
 export default function HomePage() {
   const [isScrolled, setIsScrolled] = useState(false);
   const [isNavVisible, setIsNavVisible] = useState(true);
@@ -364,6 +394,10 @@ export default function HomePage() {
       id="home"
       className={`${displayFont.variable} ${bodyFont.variable} bg-[#f6f9fd] font-[var(--font-landing-body)] text-slate-900`}
     >
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(SITE_STRUCTURED_DATA) }}
+      />
       <div className="relative overflow-hidden">
         <div className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(circle_at_12%_8%,rgba(66,133,244,0.16),transparent_44%),radial-gradient(circle_at_90%_4%,rgba(15,23,42,0.08),transparent_30%),linear-gradient(180deg,#f6f9fd_0%,#fdfefe_42%,#f6f9fd_100%)]" />
 
